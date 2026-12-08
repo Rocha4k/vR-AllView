@@ -38,7 +38,7 @@ It is plain HTML, CSS and JavaScript. No framework, no bundler, no dependencies,
 * **Compare A with B:** load a second site (staging, a branch preview, production) on top of every device, in *Opacity*, *Difference* or *Swipe* mode. B follows A's path, scroll and clicks.
 * **Synced scrolling:** scroll one device and the rest scroll to the same relative position.
 * **Synced navigation:** follow a link in one frame and every frame opens the new page, SPA route changes included.
-* **Synced interactions:** clicks and text input are replayed on the other devices, which is handy for menus, forms and modals.
+* **Synced interactions:** clicks and text input are replayed on the other devices, which is handy for menus, forms and modals. Password, payment and one-time-code fields are never copied.
 * **Favorite sites:** a bar of mini boxes with each site's favicon. Star the current page from the address bar, drag to reorder, one click to open it everywhere.
 * **Page tools:** edit text in place, inspect elements (tag, classes, size, font), outline every box, switch CSS off, hide scrollbars.
 * **Overlays:** 8px grid, 12-column grid, center lines and pixel rulers on every frame.
@@ -161,23 +161,33 @@ The left of the second row holds your favorite sites. Each mini box shows the si
 ## How it works
 
 * **`viewer.html` / `viewer.js`:** the AllView tab. It renders each device as a scaled `iframe`, keeps the settings in `chrome.storage.local` and relays messages between frames.
-* **`content.js`:** runs inside every frame, but stays idle until the viewer greets it. It reports scroll, clicks, input and URL changes, applies the page tools (edit, inspect, outlines and so on), scans for horizontal overflow and collects the page's media queries.
+* **`content.js`:** runs inside every frame, but stays idle until the viewer greets it. It reports scroll, clicks, input and URL changes, applies the page tools (edit, inspect, outlines and so on), scans for horizontal overflow and collects the page's media queries. After the greeting, everything goes through the extension's own messaging (`chrome.runtime` / `chrome.tabs.sendMessage`, addressed by frame id), so the pages in the frames can neither read nor fake it.
 * **Breakpoints:** media queries are read from the page's stylesheets. Stylesheets from another origin can't be read from inside the page, so the viewer fetches them itself, which its host permissions allow.
 * **Compare:** each device card holds a second `iframe` for site B, stacked on top of A with CSS (`opacity`, `mix-blend-mode: difference` or `clip-path`). It ignores the pointer; the viewer forwards A's scroll, clicks and input to it.
 * **`background.js`:** opens the viewer for the current tab and cleans up the header rule when that tab closes.
-* **Framing:** many sites refuse to load inside an `iframe` (`X-Frame-Options`, CSP `frame-ancestors`). AllView adds a `declarativeNetRequest` session rule that removes those headers, and it only applies to sub-frames of the AllView tab itself. Normal browsing is not affected.
+* **Framing:** many sites refuse to load inside an `iframe` (`X-Frame-Options`, CSP `frame-ancestors`). AllView adds a `declarativeNetRequest` session rule that removes those headers. The rule only applies to sub-frames of the AllView tab, and only to the hosts of the sites loaded in A and B (and their subdomains). Normal browsing is not affected.
 
 ### Permissions
 
 | Permission | Why |
 |---|---|
-| `declarativeNetRequest` | Remove the framing headers above, only inside the AllView tab |
+| `declarativeNetRequest` | Remove the framing headers above, only inside the AllView tab and only for the sites loaded in it |
 | `storage` | Remember devices, favorite sites and toolbar settings |
 | `tabs` | Open the viewer, open a frame in a new tab, take screenshots |
 | `favicon` | Show favicons from the browser cache in the favorite sites bar |
 | `<all_urls>` | Load any site into the frames, run the sync script inside them, and read stylesheets from other origins for the breakpoint bar |
 
 AllView has no analytics and no server of its own. It only talks to the sites you open in it, and your settings stay in your browser.
+
+### Security
+
+Inside the AllView tab, the sites you open lose their framing protections: `X-Frame-Options`, `Content-Security-Policy` (which also carries their script and XSS rules) and the cross-origin isolation headers are removed so that they can load in the frames. This is meant for checking your own sites and the sites you are building.
+
+* Don't use AllView to sign in to banking, email or other sensitive accounts.
+* Outside the AllView tab nothing changes, and inside it the rule only covers the hosts of A and B.
+* Synced input never copies password, payment or one-time-code fields.
+
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ### Known limits
 
@@ -187,6 +197,7 @@ AllView has no analytics and no server of its own. It only talks to the sites yo
 * The breakpoint bar reads width media queries only. Container queries and breakpoints set from JavaScript (`matchMedia`, resize listeners) are not listed.
 * The overflow check looks at the right edge, the direction that makes a left-to-right page scroll sideways. Elements inside a parent that clips them (`overflow: hidden` or `auto`) and fixed-position elements are not counted.
 * In compare mode B keeps A's path. Two sites with different URL structures can't be compared page by page.
+* A link to another site that refuses framing opens as an error inside the frame. Type its address in the AllView bar to load it.
 
 ---
 
@@ -200,6 +211,8 @@ vR-AllView/
 ├── viewer.html       The AllView tab, including the SVG icon set
 ├── viewer.css        Viewer styles
 ├── viewer.js         Devices, sync, favorites, breakpoints, compare, screenshots
+├── docs/             Roadmap
+├── SECURITY.md       How to report a vulnerability
 ├── icons/            Extension icons (16, 32, 48, 128)
 └── img/              README images
 ```
@@ -209,6 +222,8 @@ vR-AllView/
 ## License
 
 [MIT](LICENSE) © Rocha4k
+
+Device names (iPhone, iPad, Pixel, Galaxy, MacBook and others) are trademarks of their owners and are only used to describe screen sizes. AllView is not affiliated with or endorsed by them.
 
 ---
 

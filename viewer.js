@@ -89,14 +89,37 @@ function zoomValue() {
   return clamp(z, 0.1, 1);
 }
 
-function post(win, msg) {
+let tabId = null;
+
+// one per iframe: the token routes replies, frameId addresses commands
+const channel = () => ({ token: crypto.randomUUID(), frameId: null });
+
+// only the greeting uses postMessage, the page sees it but can't answer through the extension
+function greet(win, ch, id) {
   try {
-    win.postMessage({ rv: 1, ...msg }, '*');
+    win.postMessage({ rv: 1, cmd: 'hello', id, token: ch.token, opts: settings.opts }, '*');
   } catch {}
 }
 
-const send = (f, msg) => post(f.iframe.contentWindow, msg);
-const sendB = (f, msg) => compareActive() && post(f.iframeB.contentWindow, msg);
+// commands go through the extension to one frame, page scripts never see them
+function sendTo(ch, msg) {
+  if (tabId === null || ch.frameId === null) return;
+  chrome.tabs.sendMessage(tabId, { rv: 1, token: ch.token, ...msg }, { frameId: ch.frameId }).catch(() => {});
+}
+
+const send = (f, msg) => sendTo(f.chA, msg);
+const sendB = (f, msg) => compareActive() && sendTo(f.chB, msg);
+
+const isWebUrl = (u) => {
+  try {
+    return ['http:', 'https:', 'file:'].includes(new URL(u).protocol);
+  } catch {
+    return false;
+  }
+};
+const num = (v) => (Number.isFinite(v) ? Math.round(v) : 0);
+const unit = (v) => (Number.isFinite(v) ? clamp(v, 0, 1) : 0);
+const str = (v, max = 2000) => (typeof v === 'string' ? v.slice(0, max) : '');
 
 // every A frame except the source, plus every B frame
 function broadcast(msg, exceptFrame) {
@@ -106,28 +129,53 @@ function broadcast(msg, exceptFrame) {
   }
 }
 
-// strip headers that block framing
+// strip headers that block framing, only for the hosts of A and B
+
+let framingKey = null;
+
+function framingHosts() {
+  const hosts = new Set();
+  const add = (u) => {
+    try {
+      // requestDomains also matches subdomains, so www. would only narrow it
+      const h = new URL(u).hostname.replace(/^www\./, '');
+      if (/^[a-z0-9.-]+$/.test(h)) hosts.add(h);
+    } catch {}
+  };
+  add(currentUrl);
+  if (settings.compare.on && settings.compare.base) add(normalizeUrl(settings.compare.base));
+  for (const f of frames.values()) add(f.url);
+  return [...hosts].sort();
+}
 
 async function allowFraming() {
-  const tab = await chrome.tabs.getCurrent();
-  await chrome.declarativeNetRequest.updateSessionRules({
-    removeRuleIds: [tab.id],
-    addRules: [{
-      id: tab.id,
-      priority: 1,
-      action: {
-        type: 'modifyHeaders',
-        responseHeaders: [
-          { header: 'x-frame-options', operation: 'remove' },
-          { header: 'content-security-policy', operation: 'remove' },
-          { header: 'content-security-policy-report-only', operation: 'remove' },
-          { header: 'cross-origin-embedder-policy', operation: 'remove' },
-          { header: 'cross-origin-resource-policy', operation: 'remove' },
-        ],
-      },
-      condition: { tabIds: [tab.id], resourceTypes: ['sub_frame'] },
-    }],
-  });
+  const hosts = framingHosts();
+  const key = hosts.join(' ');
+  if (tabId === null || key === framingKey) return;
+  try {
+    await chrome.declarativeNetRequest.updateSessionRules({
+      removeRuleIds: [tabId],
+      addRules: hosts.length ? [{
+        id: tabId,
+        priority: 1,
+        action: {
+          type: 'modifyHeaders',
+          responseHeaders: [
+            { header: 'x-frame-options', operation: 'remove' },
+            { header: 'content-security-policy', operation: 'remove' },
+            { header: 'content-security-policy-report-only', operation: 'remove' },
+            { header: 'cross-origin-embedder-policy', operation: 'remove' },
+            { header: 'cross-origin-resource-policy', operation: 'remove' },
+          ],
+        },
+        condition: { tabIds: [tabId], resourceTypes: ['sub_frame'], requestDomains: hosts },
+      }] : [],
+    });
+    framingKey = key;
+  } catch (err) {
+    console.warn('AllView: framing rule not updated', err);
+    toast("Couldn't unblock iframes for this site");
+  }
 }
 
 // render
@@ -186,13 +234,12 @@ function render() {
     const f = {
       dev, card, screen: $('.screen', card), iframe: $('iframe.a', card), iframeB: $('iframe.b', card),
       url: '', loading: false, bTarget: '', ovf: { extra: 0, items: [] }, media: null,
+      chA: channel(), chB: channel(),
     };
     frames.set(dev.id, f);
-    f.iframe.addEventListener('load', () => send(f, { cmd: 'hello', id: dev.id, opts: settings.opts }));
+    f.iframe.addEventListener('load', () => greet(f.iframe.contentWindow, f.chA, dev.id));
     f.iframeB.addEventListener('load', () => {
-      if (!compareActive()) return;
-      post(f.iframeB.contentWindow, { cmd: 'hello', id: dev.id + ':b', opts: settings.opts });
-      post(f.iframeB.contentWindow, { cmd: 'scroll', ...lastScroll });
+      if (compareActive()) greet(f.iframeB.contentWindow, f.chB, dev.id + ':b');
     });
     card.addEventListener('click', (e) => {
       const b = e.target.closest('[data-c]');
@@ -243,7 +290,7 @@ function load(f, url) {
   loadB(f);
 }
 
-function loadAll(url) {
+async function loadAll(url) {
   url = normalizeUrl(url);
   if (!url) return;
   currentUrl = url;
@@ -253,6 +300,7 @@ function loadAll(url) {
   renderSites();
   $('#url').value = url;
   history.replaceState(null, '', '?url=' + encodeURIComponent(url));
+  await allowFraming();
   for (const f of frames.values()) load(f, url);
 }
 
@@ -264,8 +312,10 @@ const remoteMedia = new Map(); // stylesheet url -> Promise<string[]>
 // cross-origin sheets can't be read in the page, host permissions let us fetch them
 function fetchMedia(href) {
   if (!remoteMedia.has(href)) {
-    remoteMedia.set(href, fetch(href)
-      .then((r) => (r.ok ? r.text() : ''))
+    // only stylesheets over http(s), without cookies, and nothing is sent back to the page
+    remoteMedia.set(href, fetch(href, { credentials: 'omit' })
+      .then((r) => (r.ok && /\bcss\b/i.test(r.headers.get('content-type') || '') ? r.text() : ''))
+      .then((css) => (css.length > 5e6 ? '' : css))
       .then((css) => [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/@media([^{;]+)\{/g)].map((m) => m[1].trim()))
       .catch(() => []));
   }
@@ -587,17 +637,19 @@ function renderComparePick() {
     .join('');
 }
 
-function setCompareBase(v) {
+async function setCompareBase(v) {
   settings.compare.base = normalizeUrl(v);
   save();
   for (const f of frames.values()) f.bTarget = '';
+  await allowFraming();
   syncCompare();
 }
 
 function bindCompare() {
-  $('#compareBtn').addEventListener('click', () => {
+  $('#compareBtn').addEventListener('click', async () => {
     settings.compare.on = !settings.compare.on;
     save();
+    await allowFraming();
     syncCompare();
     if (settings.compare.on && !settings.compare.base) {
       $('#cmpBase').focus();
@@ -745,7 +797,7 @@ function openSiteDialog() {
 
 // keep the page's declared favicon for uncached sites
 function rememberIcon(url, iconUrl) {
-  if (!iconUrl) return;
+  if (!iconUrl || !/^https?:\/\//i.test(iconUrl) || iconUrl.length > 2000) return;
   const origin = originOf(url);
   let changed = false;
   for (const site of settings.sites) {
@@ -828,9 +880,11 @@ async function cardAction(f, c, btn) {
     case 'shot':
       await screenshot([f]);
       break;
-    case 'open':
-      chrome.tabs.create({ url: f.url || currentUrl });
+    case 'open': {
+      const url = f.url || currentUrl;
+      if (isWebUrl(url)) chrome.tabs.create({ url });
       break;
+    }
     case 'remove':
       if (!confirm(`Remove "${f.dev.name}" from the list?`)) return;
       settings.devices = settings.devices.filter((d) => d !== f.dev);
@@ -906,15 +960,16 @@ function download(href, name) {
   a.click();
 }
 
-let pendingHtml = false;
+// the frame asked for its html, any other answer is ignored
+let pendingHtml = null;
 function exportHtml() {
   const f = frames.values().next().value;
   if (!f) return;
-  pendingHtml = true;
+  pendingHtml = f;
   send(f, { cmd: 'html' });
   setTimeout(() => {
-    if (pendingHtml) {
-      pendingHtml = false;
+    if (pendingHtml === f) {
+      pendingHtml = null;
       toast("Couldn't read this page's HTML");
     }
   }, 1500);
@@ -959,65 +1014,95 @@ function toolbarAction(act) {
 
 // messages from the iframes
 
-window.addEventListener('message', (e) => {
-  const d = e.data;
-  if (!d || !d.rv || !d.type) return;
-  let f = null;
-  for (const x of frames.values()) {
-    if (x.iframe.contentWindow === e.source) f = x;
+// only our content script can use this channel, and sender.frameId can't be faked by the page
+chrome.runtime.onMessage.addListener((d, sender) => {
+  if (sender.id !== chrome.runtime.id || !sender.tab || sender.tab.id !== tabId || !sender.frameId) return;
+  if (!d || d.rv !== 1 || typeof d.type !== 'string' || typeof d.token !== 'string') return;
+  for (const f of frames.values()) {
+    if (f.chA.token === d.token) {
+      f.chA.frameId = sender.frameId;
+      onFrameMessage(f, d);
+      return;
+    }
     // B frames only follow, ignore what they report
-    if (x.iframeB.contentWindow === e.source) return;
+    if (f.chB.token === d.token) {
+      f.chB.frameId = sender.frameId;
+      if (d.type === 'ready') sendB(f, { cmd: 'scroll', ...lastScroll });
+      return;
+    }
   }
-  if (!f) return;
+});
 
+async function onFrameMessage(f, d) {
   switch (d.type) {
-    case 'ready':
-      f.url = d.url;
-      if (urlKey(d.url) === urlKey(currentUrl) && d.title) pageTitle = d.title;
-      rememberIcon(d.url, d.icon);
-      $('.card-head b', f.card).title = d.title || d.url;
+    case 'ready': {
+      const url = str(d.url, 8000);
+      const title = str(d.title, 300);
+      f.url = url;
+      if (urlKey(url) === urlKey(currentUrl) && title) pageTitle = title;
+      rememberIcon(url, str(d.icon));
+      $('.card-head b', f.card).title = title || url;
       loadB(f);
       if (f.loading) {
         f.loading = false;
         break;
       }
-      if (!settings.sync.nav || d.url === currentUrl) break;
-      if (!/^(https?|file):/.test(d.url)) break;
-      currentUrl = d.url;
-      pageTitle = d.title || '';
-      $('#url').value = d.url;
+      if (!settings.sync.nav || url === currentUrl || !isWebUrl(url)) break;
+      currentUrl = url;
+      pageTitle = title;
+      $('#url').value = url;
       renderSites();
-      history.replaceState(null, '', '?url=' + encodeURIComponent(d.url));
-      for (const o of frames.values()) if (o !== f && o.url !== d.url) load(o, d.url);
+      history.replaceState(null, '', '?url=' + encodeURIComponent(url));
+      await allowFraming();
+      for (const o of frames.values()) if (o !== f && o.url !== url) load(o, url);
       break;
-    case 'scroll':
-      lastScroll = { x: d.x, y: d.y };
-      if (settings.sync.scroll) broadcast({ cmd: 'scroll', x: d.x, y: d.y }, f);
-      else sendB(f, { cmd: 'scroll', x: d.x, y: d.y });
+    }
+    case 'scroll': {
+      const s = { x: unit(d.x), y: unit(d.y) };
+      lastScroll = s;
+      if (settings.sync.scroll) broadcast({ cmd: 'scroll', ...s }, f);
+      else sendB(f, { cmd: 'scroll', ...s });
       break;
-    case 'click':
-      if (settings.sync.click) broadcast({ cmd: 'click', path: d.path }, f);
-      else sendB(f, { cmd: 'click', path: d.path });
+    }
+    case 'click': {
+      const msg = { cmd: 'click', path: str(d.path) };
+      if (settings.sync.click) broadcast(msg, f);
+      else sendB(f, msg);
       break;
-    case 'input':
-      if (settings.sync.click) broadcast({ cmd: 'input', path: d.path, value: d.value }, f);
-      else sendB(f, { cmd: 'input', path: d.path, value: d.value });
+    }
+    case 'input': {
+      const msg = { cmd: 'input', path: str(d.path), value: str(d.value, 100000) };
+      if (settings.sync.click) broadcast(msg, f);
+      else sendB(f, msg);
       break;
-    case 'overflow':
-      f.ovf = { extra: d.extra, items: d.items || [] };
+    }
+    case 'overflow': {
+      const items = Array.isArray(d.items) ? d.items.slice(0, 40) : [];
+      f.ovf = {
+        extra: Math.max(0, num(d.extra)),
+        items: items.filter((it) => it && typeof it === 'object').map((it) => ({
+          path: str(it.path), label: str(it.label, 200), over: num(it.over), width: num(it.width),
+        })),
+      };
       updateOverflow(f);
       break;
-    case 'media':
-      f.media = { texts: d.texts || [], remote: d.remote || [] };
+    }
+    case 'media': {
+      const list = (v, n) => (Array.isArray(v) ? v.slice(0, n).map((x) => str(x)).filter(Boolean) : []);
+      f.media = { texts: list(d.texts, 1000), remote: list(d.remote, 30).filter((u) => /^https?:\/\//i.test(u)) };
       if (isFluid(f)) updateBreakpoints(f);
       break;
-    case 'html':
-      if (!pendingHtml) break;
-      pendingHtml = false;
-      download(URL.createObjectURL(new Blob([d.html], { type: 'text/html' })), 'edited-page.html');
+    }
+    case 'html': {
+      if (pendingHtml !== f || typeof d.html !== 'string') break;
+      pendingHtml = null;
+      const href = URL.createObjectURL(new Blob([d.html], { type: 'text/html' }));
+      download(href, 'edited-page.html');
+      setTimeout(() => URL.revokeObjectURL(href), 10000);
       break;
+    }
   }
-});
+}
 
 // ui
 
@@ -1137,11 +1222,7 @@ function bindUi() {
     settings.fluidAdded = true;
     save();
   }
-  try {
-    await allowFraming();
-  } catch (err) {
-    toast("Couldn't unblock iframes: " + err.message);
-  }
+  tabId = (await chrome.tabs.getCurrent()).id;
   bindUi();
   bindSites();
   bindBreakpointBar();
@@ -1151,6 +1232,7 @@ function bindUi() {
   currentUrl = normalizeUrl(fromQuery || settings.lastUrl || '');
   $('#url').value = currentUrl;
   renderSites();
+  await allowFraming();
   render();
   if (!currentUrl) $('#url').focus();
 })();

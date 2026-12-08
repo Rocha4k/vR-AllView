@@ -39,14 +39,14 @@ Ganho esperado:
 
 ---
 
-## Fase 0: preparação
+## Fase 0: preparação (concluída na v1.1.1)
 
-- [ ] Rever o canal de mensagens entre os frames e o viewer. As notas detalhadas estão fora do repositório.
-- [ ] Criar o token `--faint`, de pelo menos `#7c7c84` (4,56:1), para substituir `#5c5c64` e `#55555c`, que hoje falham o contraste mínimo.
-- [ ] Substituir os `#fff` literais por `--accent-ink` e não usar texto abaixo de 11px.
-- [ ] Adicionar um `SECURITY.md` com a forma de reportar problemas.
-- [ ] No README, avisar que dentro do AllView são removidas as proteções de framing dos sites (X-Frame-Options e CSP).
-- [ ] No README, acrescentar uma nota sobre as marcas: os nomes de dispositivos pertencem aos respetivos donos e não há afiliação.
+- [x] Rever o canal de mensagens entre os frames e o viewer. O canal passou para `chrome.runtime` e `chrome.tabs.sendMessage`, endereçado por `frameId`, e os campos de password e pagamento deixaram de ser espelhados.
+- [x] Criar o token `--faint`, de pelo menos `#7c7c84` (4,56:1), para substituir `#5c5c64` e `#55555c`, que hoje falham o contraste mínimo.
+- [x] Substituir os `#fff` literais por `--accent-ink` e não usar texto abaixo de 11px.
+- [x] Adicionar um `SECURITY.md` com a forma de reportar problemas.
+- [x] No README, avisar que dentro do AllView são removidas as proteções de framing dos sites (X-Frame-Options e CSP).
+- [x] No README, acrescentar uma nota sobre as marcas: os nomes de dispositivos pertencem aos respetivos donos e não há afiliação.
 
 ## Fase 1, v1.2 "Mais ecrã": header compacto e performance
 
@@ -246,7 +246,7 @@ A tecla F esconde o header todo. Volta com F ou ao encostar o rato ao topo.
 ## Técnico, em paralelo
 
 - [ ] Injetar o content script só no separador do AllView. Hoje corre em todas as páginas visitadas, mesmo com o AllView fechado.
-- [ ] Limitar a regra de remoção de cabeçalhos aos hosts de A e B. Hoje aplica-se a qualquer subframe do separador.
+- [x] Limitar a regra de remoção de cabeçalhos aos hosts de A e B. Feito na v1.1.1.
 - [ ] Dividir `viewer.js` (1156 linhas) em módulos ES, mantendo o projeto sem build step.
 - [ ] Testes:
   - Unitários para `parseBreakpoints`, `bUrlFor` e `normalizeUrl`.
