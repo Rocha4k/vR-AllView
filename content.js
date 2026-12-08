@@ -2,7 +2,7 @@
 (() => {
   if (window.top === window) return;
   const ORIGIN = new URL(chrome.runtime.getURL('')).origin;
-  let frameId = null;
+  let token = null; // given by the viewer, routes reports to it
   let lastHref = location.href;
   let leading = false; // this frame drives the synced scroll
   let opts = {};
@@ -12,9 +12,17 @@
   let scanTimer = 0;
   let lastScanKey = '';
 
+  // extension channel: page scripts can neither read nor forge it
   const post = (msg) => {
-    if (frameId) parent.postMessage({ rv: 1, id: frameId, ...msg }, ORIGIN);
+    if (!token) return;
+    try {
+      chrome.runtime.sendMessage({ rv: 1, token, ...msg }).catch(() => {});
+    } catch {} // extension reloaded, this context is gone
   };
+
+  // never mirror secrets to the other frames
+  const SECRET = /\b(cc-|current-password|new-password|one-time-code)/i;
+  const sensitive = (el) => el.type === 'password' || el.type === 'file' || SECRET.test(el.autocomplete || '');
 
   // favicon declared by the page, for sites the browser hasn't cached
   const iconHref = () => {
@@ -204,7 +212,7 @@
   }
 
   function report(force) {
-    if (!frameId) return;
+    if (!token) return;
     const ovf = scanOverflow();
     const media = collectMedia();
     const key = JSON.stringify([ovf, media]);
@@ -222,7 +230,7 @@
   // events
 
   addEventListener('mousemove', (e) => {
-    if (!frameId || !opts.inspect) return;
+    if (!token || !opts.inspect) return;
     const el = e.target;
     if (!el || el === inspectBox) return;
     const r = el.getBoundingClientRect();
@@ -246,7 +254,7 @@
 
   let scrollQueued = false;
   addEventListener('scroll', () => {
-    if (!frameId || !leading || scrollQueued) return;
+    if (!token || !leading || scrollQueued) return;
     scrollQueued = true;
     requestAnimationFrame(() => {
       scrollQueued = false;
@@ -255,17 +263,17 @@
   }, { passive: true });
 
   addEventListener('click', (e) => {
-    if (!frameId || !e.isTrusted || opts.design) return;
+    if (!token || !e.isTrusted || opts.design) return;
     post({ type: 'click', path: cssPath(e.target) });
   }, true);
 
   addEventListener('input', (e) => {
-    if (!frameId || !e.isTrusted || !('value' in e.target)) return;
+    if (!token || !e.isTrusted || !('value' in e.target) || sensitive(e.target)) return;
     post({ type: 'input', path: cssPath(e.target), value: e.target.value });
   }, true);
 
-  addEventListener('resize', () => frameId && scheduleReport(250));
-  addEventListener('load', () => frameId && scheduleReport(100));
+  addEventListener('resize', () => token && scheduleReport(250));
+  addEventListener('load', () => token && scheduleReport(100));
 
   function watchDom() {
     const mo = new MutationObserver((records) => {
@@ -282,45 +290,52 @@
     });
   }
 
+  const unit = (v) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0);
+  const str = (v) => (typeof v === 'string' ? v : '');
+
+  // the viewer greets with postMessage, only it can pass these checks
   addEventListener('message', (e) => {
     const d = e.data;
-    if (e.origin !== ORIGIN || e.source !== parent || !d || !d.rv) return;
-    switch (d.cmd) {
-      case 'hello': {
-        const first = !frameId;
-        frameId = d.id;
-        applyOpts(d.opts);
-        lastScanKey = '';
-        ready();
-        if (first) {
-          watchDom();
-          setTimeout(() => report(), 1500); // late fonts, images and lazy css
-          // spa navigation doesn't fire load
-          setInterval(() => {
-            if (location.href !== lastHref) {
-              lastHref = location.href;
-              ready();
-            }
-          }, 400);
+    if (e.origin !== ORIGIN || e.source !== parent || !d || d.rv !== 1 || d.cmd !== 'hello') return;
+    if (typeof d.token !== 'string' || !d.token) return;
+    const first = !token;
+    token = d.token;
+    applyOpts(d.opts);
+    lastScanKey = '';
+    ready();
+    if (first) {
+      watchDom();
+      setTimeout(() => report(), 1500); // late fonts, images and lazy css
+      // spa navigation doesn't fire load
+      setInterval(() => {
+        if (location.href !== lastHref) {
+          lastHref = location.href;
+          ready();
         }
-        break;
-      }
+      }, 400);
+    }
+  });
+
+  // every other command comes through the extension, addressed to this frame
+  chrome.runtime.onMessage.addListener((d, sender) => {
+    if (sender.id !== chrome.runtime.id || !d || d.rv !== 1 || !token || d.token !== token) return;
+    switch (d.cmd) {
       case 'opts':
         applyOpts(d.opts);
         break;
       case 'scroll':
         leading = false;
         // instant, or smooth-scroll pages restart the animation on every message
-        scrollTo({ left: d.x * maxX(), top: d.y * maxY(), behavior: 'instant' });
+        scrollTo({ left: unit(d.x) * maxX(), top: unit(d.y) * maxY(), behavior: 'instant' });
         break;
       case 'click': {
-        const el = find(d.path);
+        const el = find(str(d.path));
         if (el) fireClick(el);
         break;
       }
       case 'input': {
-        const el = find(d.path);
-        if (el && 'value' in el && el.value !== d.value) {
+        const el = find(str(d.path));
+        if (el && 'value' in el && !sensitive(el) && typeof d.value === 'string' && el.value !== d.value) {
           el.value = d.value;
           el.dispatchEvent(new Event('input', { bubbles: true }));
           el.dispatchEvent(new Event('change', { bubbles: true }));
@@ -328,7 +343,7 @@
         break;
       }
       case 'reveal': {
-        const el = find(d.path);
+        const el = find(str(d.path));
         if (!el) break;
         leading = true;
         el.scrollIntoView({ block: 'center', inline: 'nearest' });
