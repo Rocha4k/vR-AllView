@@ -150,9 +150,9 @@ A tecla F esconde o header todo. Volta com F ou ao encostar o rato ao topo.
 
 ### Performance e estado
 
-- [ ] `render()` deixa de destruir os frames. Os cards são reconciliados pelo id do dispositivo e passam a mostrar-se ou esconder-se, mantendo scroll, formulários e edições.
-- [ ] `renderBp()` atualiza só as marcas, em vez de reconstruir o `innerHTML`. Isto também corrige o foco que o slider e o campo de largura perdem.
-- [ ] `layout()` só reconstrói as réguas quando estão ligadas.
+- [x] `render()` deixa de destruir os frames. Os cards são reconciliados pelo id do dispositivo e passam a mostrar-se ou esconder-se, mantendo scroll, formulários e edições.
+- [x] `renderBp()` atualiza só as marcas, em vez de reconstruir o `innerHTML`. Isto também corrige o foco que o slider e o campo de largura perdem.
+- [x] `layout()` só reconstrói as réguas quando estão ligadas.
 
 ### Critérios de aceitação
 

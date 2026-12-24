@@ -135,26 +135,26 @@ Open any page and click the AllView icon, or press **`Alt` + `Shift` + `R`**. A 
 
 | Control | What it does |
 |---|---|
+| Logo menu | Toggle Focus mode (`F`), view Help & tips, export/import settings (JSON), or reset devices |
 | Back / Forward / Reload | Navigates every frame. With navigation sync on, moving one frame is enough |
-| Star | Saves the current page to the favorite sites bar, or removes it |
+| Star & Address dropdown | Saves the current page to favorites; dropdown lists Favorites (drag or `Alt`+`↑`/`↓` to reorder), Recent sites and quick "Use as B" |
+| Devices (`Pinned · 5 ▾`) | Switches device sets (**Pinned**, **Mobile**, **Tablet**, **Desktop**, **All**), pins/unpins devices, adds custom devices, rotates all, or resets |
 | Scroll / Navigation / Interactions | Turns each kind of sync on or off |
-| Edit | Makes the page text editable (`designMode`) |
-| Inspect | Hover an element to see its tag, classes, size, font size and display |
-| Outlines / No CSS / Scrollbars | Outline every element, disable all stylesheets, hide scrollbars |
-| Overflow | Outline the elements that make the page scroll sideways, on every device |
-| Grid, Rulers | 8px grid, 12 columns or center lines, plus pixel rulers on each frame |
-| Wrap | Wrap frames onto several rows, or keep them on one horizontal row |
-| Zoom | 25% to 100%, or *Fit* to the window height |
-| Compare | Opens the B row: address of site B, mode, slider and swap |
-| Rotate all / Screenshot all / Export HTML | Act on every visible device at once |
+| Tools | Edit (`designMode`), Inspect, Outlines, No CSS, Scrollbars and Overflow, with an active count badge |
+| Overlays | 8px grid, 12 columns or center lines, pixel rulers and Wrap toggle |
+| Zoom | Stepper (`− 50% +`) and menu from 25% to 100%, or *Fit* to the window height |
+| A/B | Opens the floating Compare dock at the bottom of the stage (address of site B, mode, slider, swap and close) |
+| Capture | Screenshot all devices, this device, copy PNG to clipboard, or Export HTML (shown while Edit mode is on) |
+
+Press **`F`** to toggle **Focus mode** and hide the entire header; press **`F`** again or move the cursor to the top edge to reveal it. Use the collapse button on the right of the breakpoint ruler to fold it away into a compact corner tab.
 
 ### Devices
 
-The tabs on the right of the second row filter the devices: **Pinned** (the ones you starred), **Mobile**, **Tablet**, **Desktop** and **All**. The **Fluid** device is pinned by default; unpin it to hide the breakpoint bar. Each device card has its own pin, rotate, reload, screenshot, open-in-tab and remove buttons. **Add device** creates a custom size, and **Reset** restores the built-in list.
+Open the **Devices** menu in the toolbar to filter by **Pinned**, **Mobile**, **Tablet**, **Desktop** or **All**, or toggle individual devices in **Pinned**. Switching sets keeps existing frames alive without reloading them. The **Fluid** device is pinned by default; unpin it to hide the breakpoint bar. Each card uses a compact single-line header whose tools (pin, rotate, reload, screenshot and `⋯` for open-in-tab, copy screenshot and remove) appear on hover or keyboard focus.
 
 ### Favorite sites
 
-The left of the second row holds your favorite sites. Each mini box shows the site's favicon, taken from the page itself when it loads in AllView, then from the browser's favicon cache, and finally the site's initial. Hover a site to remove it, drag it to change the order.
+Favorite and recent sites live in the address bar dropdown (`▾` next to the star). Each entry shows the site's favicon (from the page itself, the browser's favicon cache, or its initial). Drag or press `Alt`+`↑`/`↓` to reorder favorites, click **`B`** to compare against any site, or click **`×`** to remove it.
 
 ---
 
